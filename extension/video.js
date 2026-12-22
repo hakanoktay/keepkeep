@@ -1,3 +1,4 @@
+// Copyright (c) 2026 Hakan Oktay (Zetasis). All rights reserved. Not open source: see LICENSE.
 // Video controls for Instagram, whose web player can't skip forward or back:
 // on every video on screen, a thin scrubber along the bottom edge and a play /
 // pause button next to Instagram's own mute button, always visible; plus
@@ -335,8 +336,7 @@
   // Keyboard: ← / → skip, Space / K play or pause.
   addEventListener('keydown', (e) => {
     if (e.metaKey || e.ctrlKey || e.altKey) return;
-    const t = e.composedPath()[0];
-    if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) return;
+    if (KeepKeep.isTyping(e)) return;
     const key = e.key;
     if (!['ArrowLeft', 'ArrowRight', ' ', 'k', 'K'].includes(key)) return;
     // Only for the video under the mouse: otherwise the keys keep doing what
