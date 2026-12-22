@@ -46,7 +46,7 @@ The background service worker cannot turn fetched media into downloadable files 
 (One text box covers all host permissions and the content scripts.)
 
 ```
-instagram.com: KeepKeep only works on Instagram. Its content scripts add the Profile, Media and Download buttons next to posts, reels, stories and profiles, read which post or profile is on screen, and ask Instagram for that post's details (owner, pictures, videos) the same way the site itself does, using the user's own session. When the user turns on anonymous story viewing, a script on instagram.com answers the "story seen" request locally instead of sending it; all other requests are left untouched.
+instagram.com: KeepKeep only works on Instagram. Its content scripts add the Profile, Media and Download buttons next to posts, reels, stories and profiles, read which post or profile is on screen, and ask Instagram for that post's details (owner, pictures, videos) the same way the site itself does, using the user's own session. While anonymous story viewing is on (it is on from the start in new installations and can be switched off in one click), a script on instagram.com answers the "story seen" request locally instead of sending it; all other requests are left untouched.
 
 *.cdninstagram.com and *.fbcdn.net: these are Instagram's media servers. KeepKeep downloads the photos and videos the user asks for from them, and makes the small preview images for saved items.
 
@@ -74,7 +74,8 @@ Tick only:
 - [x] **Website content** — the profiles and posts the user chooses to keep
   (usernames, display names, links, small preview images), and a list of what
   KeepKeep downloaded (Instagram's ids of the files, links, usernames, small
-  preview images, dates) so the same file isn't downloaded twice. Stored
+  preview images, dates) so the same file isn't downloaded twice, or couldn't
+  download (with the reason) so the user can try again. Stored
   locally in the browser only.
 
 Leave everything else unticked. KeepKeep never collects personally
@@ -118,8 +119,8 @@ Short answers to the questions reviewers most often send extensions like this:
 - **Does it collect browsing data?** No. It runs only on instagram.com, and
   what it saves is what the user explicitly chose to keep, stored only in the
   user's browser.
-- **Why does it change requests on instagram.com?** Only when the user turns on
-  anonymous story viewing, and only the one request that marks a story as seen;
+- **Why does it change requests on instagram.com?** Only while
+  anonymous story viewing is on, and only the one request that marks a story as seen;
   the user can switch this off at any time in the settings.
 - **Does it download content automatically?** No. Every download starts with a
   click by the user, and saves to the user's own Downloads folder.

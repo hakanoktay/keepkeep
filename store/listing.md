@@ -55,12 +55,22 @@ KEEP PROFILES AND POSTS
 • Profiles and media each have their own lists; rename or delete them any time.
 • Saved something by mistake? Point at its button and click to remove it – Undo is one click away.
 
+YOUR OWN PAGE
+• Open KeepKeep in a full tab: everything you saved in big grids, with your lists beside them.
+• Search, and filter by type, account, list or date.
+• Select many at once: add to a list, download or remove. Or drag them onto a list.
+• Click a post to see it at the side, with its caption.
+• Back up everything to one file and bring it back on any computer.
+
 DOWNLOAD IN FULL QUALITY
 • Every photo and video of a post – the whole album – with one click.
-• Videos up to 1080p, in a file that plays everywhere.
+• Only the photo or video on screen: Shift-click, or press D.
+• Videos up to 1080p, if you choose it in Settings.
 • Photos in the size they were uploaded, or Instagram's standard size if you prefer smaller files.
-• All of an account's current stories at once.
-• Files are saved to Downloads/KeepKeep and named after the account and the date, so they sort nicely. Progress bubbles show every file.
+• The story you are watching, or all of the account's current stories at once. Highlights too.
+• Never the same file twice: KeepKeep remembers what it downloaded.
+• Something didn't download? It waits in Downloads, with the reason and Try again.
+• Files are saved to Downloads/KeepKeep and named after the account and the date, so they sort nicely. A small card shows every file, with Stop and Resume.
 
 WATCH STORIES ANONYMOUSLY
 • On from the start: you won't appear in the story's viewers list. Switch it off any time in the popup.
@@ -92,15 +102,15 @@ choose **Social networking**.
 | --- | --- | --- |
 | Store icon | `extension/icons/icon128.png` | 128 × 128 |
 | Screenshot 1 | `assets/screenshot-1-keep.png` | 1280 × 800 |
-| Screenshot 2 | `assets/screenshot-private.png` ("Private by design"; made by `scripts/store-private.mjs`) | 1280 × 800 |
-| Screenshot 3 | `assets/screenshot-2-lists.png` | 1280 × 800 |
-| Screenshot 4 | `assets/screenshot-3-download.png` | 1280 × 800 |
-| Screenshot 5 | `assets/screenshot-4-anonymous.png` | 1280 × 800 |
-| Screenshot 6 | `assets/screenshot-5-video.png` | 1280 × 800 |
-
-The store takes at most 5 screenshots: one of these six stays out (owner's choice, still open).
+| Screenshot 2 | `assets/screenshot-2-page.png` (KeepKeep's own page; made by `scripts/store-page.mjs`) | 1280 × 800 |
+| Screenshot 3 | `assets/screenshot-3-download.png` (its download card: `scripts/store-page.mjs`) | 1280 × 800 |
+| Screenshot 4 | `assets/screenshot-4-anonymous.png` | 1280 × 800 |
+| Screenshot 5 | `assets/screenshot-private.png` ("Private by design"; made by `scripts/store-private.mjs`) | 1280 × 800 |
 | Small promo tile (required) | `assets/promo-small-440x280.png` | 440 × 280 |
 | Marquee promo tile (optional) | `assets/promo-marquee-1400x560.png` | 1400 × 560 |
+
+The store takes at most 5 screenshots. `screenshot-2-lists.png` shows the popup of
+1.0.0 and `screenshot-5-video.png` is the spare one.
 
 The screenshots use made-up accounts and generated pictures, so no real
 person's photos or Instagram's logo appear in the listing.

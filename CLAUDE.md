@@ -69,6 +69,7 @@ There is no build step; `extension/` is loaded unpacked as is.
 | `store/` | Chrome Web Store listing, privacy answers, images (`assets/`) |
 | `docs/` | GitHub Pages site: `index.html`, `privacy.html`, `images/` |
 | `scripts/package.sh` | Validates the manifest, writes `dist/keepkeep-<version>.zip` |
+| `scripts/store-page.mjs`, `scripts/store-private.mjs` | Make `screenshot-2-page.png`, `screenshot-3-download.png` (today's card over the original) and `screenshot-private.png` from the real extension with made-up accounts; rerun after UI or version changes |
 | `scripts/store-badges.mjs` | Adds the trust badges to the store images: `store/source/*.png` (badge-free originals, the owner loves these – don't redesign) → `store/assets/` |
 
 ## Instagram knowledge (verified)
@@ -203,6 +204,7 @@ earlier test scripts lived in a session scratchpad and are not in the repo.
 
 ## Status / next
 
+- **1.1.0 is ready for the store (2026-12-22):** version bumped, texts, privacy page and images updated, ZIP by `scripts/package.sh`. The five screenshots are listed in `store/listing.md`. The privacy page is served from `main`, so `v1.1.0` is merged there before submitting.
 - 1.0.0 is published on the Chrome Web Store as **Unlisted** (item id
   `jelnnpodemcgdhehjokojjbahgjjgmeb`,
   https://chromewebstore.google.com/detail/jelnnpodemcgdhehjokojjbahgjjgmeb),

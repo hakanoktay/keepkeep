@@ -6,7 +6,7 @@
 
 | | |
 | --- | --- |
-| ![Keep what you find](store/assets/screenshot-1-keep.png) | ![Your own lists](store/assets/screenshot-2-lists.png) |
+| ![Keep what you find](store/assets/screenshot-1-keep.png) | ![All you saved, on its own page](store/assets/screenshot-2-page.png) |
 | ![Download in full quality](store/assets/screenshot-3-download.png) | ![Watch stories anonymously](store/assets/screenshot-4-anonymous.png) |
 | ![Skip through any video](store/assets/screenshot-5-video.png) | |
 
