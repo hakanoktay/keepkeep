@@ -245,3 +245,81 @@ test('anonymous mode answers the "will be able to see" gate on highlights too', 
   await expect(card).toContainText('Watching anonymously');
   await expect(card).toContainText("alice won't see that you viewed their story.");
 });
+
+// The story bar has two download buttons: only the story being watched, and all.
+for (const [what, url, suffix] of [['an account', 'https://www.instagram.com/stories/alice/222/', 'story'], ['a highlight', HL, 'highlight']]) {
+  test(`the story bar downloads only the story on screen, or all of them: ${what}`, async ({ context }) => {
+    const id = suffix === 'highlight' ? 'highlight:111' : '1';
+    await oldApiDown(context, gqlReel(id, [ITEM('221', 1719322000), ITEM('222', 1719323002), ITEM('223', 1719324062)]));
+    await context.route(/\/api\/v1\/media\/222\/info\//, (r) => r.fulfill({ contentType: 'application/json',
+      body: JSON.stringify({ items: [{ ...ITEM('222', 1719323002), user: { username: 'alice', pk: '1' } }] }) }));
+    for (const [title, pks] of [['Download only this story', ['222']], ['Download all of these stories (D)', ['221', '222', '223']]]) {
+      const tab = await context.newPage();
+      await tab.setViewportSize({ width: 1280, height: 720 });
+      await tab.goto(`${url}?page=highlight`);
+      await pageLoads(tab);
+      await tab.mouse.move(640, 360);
+      await tab.locator('[data-keepkeep="story-bar"]').getByTitle(title, { exact: true }).click();
+      const names = await rowsShown(tab);
+      expect(names).toHaveLength(pks.length);
+      for (const n of names) expect(n).toMatch(new RegExp(`^alice_\\d{10}_${suffix}\\.jpg$`));
+      await tab.close();
+    }
+  });
+}
+
+// A tab open for a day: the account's stories change while their number doesn't.
+const reelsIn = (tab) => tab.evaluate(() => new Promise((done) => {
+  addEventListener('message', function got(e) {
+    if (e.data?.keepkeep !== 'reels') return;
+    removeEventListener('message', got);
+    done(Object.fromEntries(e.data.reels.map((r) => [r.id, r.items.map((it) => it.pk)])));
+  });
+  postMessage({ keepkeep: 'reels?' }, location.origin);
+}));
+test('stories loaded again replace the older ones; a partial answer drops only what expired', async ({ context }) => {
+  const now = Math.floor(Date.now() / 1000);
+  const old = ITEM('221', now - 90000), a = ITEM('222', now - 3000), b = ITEM('223', now - 2000), c = ITEM('224', now - 1000);
+  let id = '1', items = [];
+  await context.route(/\/graphql\/query/, (r) => r.fulfill({ contentType: 'application/json', body: gqlReel(id, items) }));
+  const inline = { reels_media: [{ id: '1', user: { username: 'alice' }, items: [old, a] }] };
+  await context.route(/\?inline$/, (r) => r.fulfill({ contentType: 'text/html', body: `<body><script type="application/json">${JSON.stringify(inline)}</script></body>` }));
+  const tab = await context.newPage();
+  await tab.goto('https://www.instagram.com/?inline');
+  const load = async (list, reel = '1') => { id = reel; items = list; await pageLoads(tab); return (await reelsIn(tab))[reel]; };
+  expect((await reelsIn(tab))['1']).toEqual(['221', '222']);
+  expect(await load([a, b])).toEqual(['222', '223']); // as many as before, one new; the page's first JSON doesn't come back
+  expect(await load([old, a, b])).toEqual(['221', '222', '223']);
+  expect(await load([b])).toEqual(['222', '223']); // 221 expired; 222 didn't
+  expect(await load([c])).toEqual(['224']);
+  // A highlight's stories all have an expiry in the past: none is dropped for it.
+  await load([old, a], 'highlight:111');
+  expect(await load([a], 'highlight:111')).toEqual(['221', '222']);
+});
+
+// Verified on the real site on 2026-12-22 (naamapasswell): the fill of the
+// story playing slides in from the left (translateX(-100%) → 0), so in the
+// first segment it is outside the story card until almost the end.
+for (const done of [0, 50]) {
+  test(`the first story is found from the progress bar at ${done}%, its fill still left of the card`, async ({ context }) => {
+    await oldApiDown(context, gqlReel('1', [ITEM('222', 1719323002), ITEM('223', 1719323062)]));
+    const asked = [];
+    await context.route(/\/api\/v1\/media\/\d+\/info\//, (r) => {
+      const pk = r.request().url().match(/media\/(\d+)/)[1];
+      asked.push(pk);
+      r.fulfill({ contentType: 'application/json', body: JSON.stringify({ items: [{ ...ITEM(pk, 1719323002), user: { username: 'alice', pk: '1' } }] }) });
+    });
+    const seg = (fill) => `<div style="width:160px;height:2px;background:#555">${fill}</div>`;
+    const html = require('fs').readFileSync(require('path').join(__dirname, 'pages', 'highlight-video.html'), 'utf8')
+      .replace(/(display:flex;gap:10px">)[\s\S]*?(\n  <\/div>)/, `$1${seg(`<div style="width:100%;height:2px;background:#fff;transform:translateX(${done - 100}%)"></div>`)}${seg('')}$2`);
+    await context.route(/\/stories\/alice\/\?first$/, (r) => r.fulfill({ contentType: 'text/html', body: html }));
+    const tab = await context.newPage();
+    await tab.setViewportSize({ width: 1280, height: 720 });
+    await tab.goto('https://www.instagram.com/stories/alice/?first');
+    await pageLoads(tab);
+    await tab.mouse.move(640, 360);
+    await tab.locator('[data-keepkeep="story-bar"]').getByTitle('Download only this story').click();
+    expect(await rowsShown(tab)).toHaveLength(1);
+    expect(asked).toEqual(['222']);
+  });
+}

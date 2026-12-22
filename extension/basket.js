@@ -75,9 +75,32 @@ var KeepKeep = (() => {
   // "1 file", "3 files": one helper for every count KeepKeep writes.
   const plural = (n, one, many = one + 's') => `${n} ${n === 1 ? one : many}`;
 
+  // True while the user is typing. The event's real target: from outside a
+  // shadow root (KeepKeep's own cards) `e.target` is only the card's host.
+  function isTyping(e) {
+    const t = e.composedPath()[0];
+    return !!t && (['INPUT', 'TEXTAREA', 'SELECT'].includes(t.tagName) || !!t.isContentEditable);
+  }
+
+  // Up to 1.0.0, a post removed while its details were still being fetched
+  // came back without its address, date and lists. What can be known is filled
+  // in again; nothing is removed.
+  async function repairMedia(all) {
+    const update = {};
+    for (const [k, v] of Object.entries(all)) {
+      if (!k.startsWith('m:') || !v?.triedAt || v.url || v.addedAt) continue;
+      const fixed = cleanRecord(k, { ...v, addedAt: v.triedAt });
+      if (fixed) update[k] = { ...v, ...fixed };
+    }
+    if (!Object.keys(update).length) return;
+    await chrome.storage.local.set(update);
+    Object.assign(all, update);
+  }
+
   async function load() {
     const all = await chrome.storage.local.get(null);
     await splitLists(all);
+    await repairMedia(all);
     const profiles = [];
     const media = [];
     const users = {};
@@ -328,6 +351,13 @@ var KeepKeep = (() => {
     return value;
   }
 
+  // Adds details to a saved post; null (and nothing written) when it isn't
+  // saved any more: one removed while its details load must stay removed.
+  async function updateMedia(m) {
+    const key = 'm:' + m.key;
+    return (await get(key)) ? merge(key, m) : null;
+  }
+
   // `kind` is 'p' or 'm'; omitted, all lists are returned.
   async function getLists(kind) {
     let lists = (await get('lists')) || [];
@@ -415,12 +445,14 @@ var KeepKeep = (() => {
     postUrl,
     storyUrl,
     plural,
+    isTyping,
     load,
     getProfile: (username) => get('p:' + username),
     getMedia: (key) => get('m:' + key),
     getUser: (username) => get('u:' + username),
     saveProfile: (p) => merge('p:' + p.username, p),
     saveMedia: (m) => merge('m:' + m.key, strip(m)),
+    updateMedia,
     saveUser: (u) => merge('u:' + u.username, u),
     removeProfile: (username) => chrome.storage.local.remove('p:' + username),
     removeMedia: (key) => chrome.storage.local.remove('m:' + key),

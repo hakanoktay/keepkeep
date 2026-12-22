@@ -536,8 +536,7 @@ var KeepKeepPanel = (() => {
     if (!on) return;
     keyHandler = (e) => {
       if (!current || e.metaKey || e.ctrlKey || e.altKey || !/^[1-9]$/.test(e.key)) return;
-      const t = e.composedPath()[0];
-      if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) return;
+      if (KeepKeep.isTyping(e)) return;
       const list = current.shown?.[+e.key - 1];
       if (!list) return;
       e.preventDefault();
@@ -948,6 +947,7 @@ var KeepKeepPanel = (() => {
     if (!b || active().length) return;
     const files = b.files.filter((f) => !f.job.failed);
     const skipped = files.filter((f) => f.skipped).length;
+    const missed = [...dlJobs.values()].filter((j) => j.failed).length;
     const again = [...new Set(files.map((f) => f.job.again).filter(Boolean))];
     clearTimeout(b.endTimer);
     b.header.querySelector('.again')?.remove();
@@ -999,6 +999,8 @@ var KeepKeepPanel = (() => {
         setText(b.header, 'Saved to Downloads/KeepKeep', skipped ? `${plural(files.length, 'file')} · ${skipped} downloaded before`
           : files.length === 1 ? files[0].filename : plural(files.length, 'file'));
       }
+      // The red line about a failed one is gone by now: the end says it once more.
+      if (missed) setText(b.header, null, `${plural(files.length, 'file')} · ${missed} not downloaded, see KeepKeep → Downloads`);
       markDone(b.header);
       b.header.classList.toggle('skipped', skipped === files.length);
     }
@@ -1014,7 +1016,7 @@ var KeepKeepPanel = (() => {
       b.header.querySelector('.state').before(button);
     }
     b.ending = true;
-    if (!b.card.matches(':hover')) leaveLater(b, b.halted ? 6000 : again.length ? 9000 : files.length ? 4000 : 3500);
+    if (!b.card.matches(':hover')) leaveLater(b, b.halted ? 6000 : again.length || missed ? 9000 : files.length ? 4000 : 3500);
   }
 
   function leaveLater(b, ms) {
@@ -1144,7 +1146,7 @@ var KeepKeepPanel = (() => {
       maybeEnd();
     },
 
-    fail(job, text) {
+    fail(job, text, sub = 'Try again in a moment') {
       const j = dlJobs.get(job);
       if (!j || !board) return;
       j.failed = true;
@@ -1154,7 +1156,7 @@ var KeepKeepPanel = (() => {
         // Nothing else running: the header tells it, as before.
         board.header.classList.add('bad');
         board.header.querySelector('.state').innerHTML = '';
-        setText(board.header, text, 'Try again in a moment');
+        setText(board.header, text, sub);
       } else {
         // Others go on: a red line in the list for a few seconds.
         const row = el('div', 'row sumrow bad in');

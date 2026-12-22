@@ -50,7 +50,7 @@ There is no build step; `extension/` is loaded unpacked as is.
 | `extension/buttons.js` | Profile / Media / Download buttons on posts, reels, profiles; the story hover pill; D key |
 | `extension/video.js` | Scrubber and play/pause for every video |
 | `extension/background.js` | Service worker: downloads (keeps `dash` only if its URLs pass `ALLOWED_HOSTS`), the record of files already downloaded (IndexedDB `keepkeep` / `downloaded`, by Instagram's item id; skips them unless `force`: `specs/2026-10-28-no-duplicate-downloads.md`), anonymous toolbar icon (`icons/anon*.png`) |
-| `extension/downloads-db.js` | `KeepKeepDownloads`: IndexedDB `keepkeep` v2, stores `downloaded` (files by Instagram item id) and `posts` (each post / story downloaded: key, url, username, type, files, at, thumb). Written by `background.js` (`importScripts`), read by the app; never in `chrome.storage` or backups |
+| `extension/downloads-db.js` | `KeepKeepDownloads`: IndexedDB `keepkeep` v3, stores `failed` (what couldn't be downloaded: target, reason, tries) and `downloaded` (files by Instagram item id) and `posts` (each post / story downloaded: key, url, username, type, files, at, thumb). Written by `background.js` (`importScripts`), read by the app; never in `chrome.storage` or backups |
 | `extension/offscreen.js` | Fetches files (rejects non image/video/audio responses, fallback URL), progress, one blob per file (made as soon as it's built). DASH path when mode ≠ standard: sums both files' progress, phases `convert` / `join`, 25 s no-progress watchdog (`JOIN_STALL_MS`) aborts the join; any failure → single file (`url`, then `fallback`), balloon shows "· 720p" |
 | `extension/app.html`, `app.css` | KeepKeep's own full tab (opened by the popup's "Open KeepKeep" button). Shell with sidebar (Profiles and Media, the lists section under them, Settings and About at the bottom); the CSS is the same family as the store images (Inter in `fonts/`, lilac) |
 | `extension/app/core.js` | App shell and router: `KeepKeepApp.view(name, fn)` registers a view, `go(hash)` navigates, `state`, `on` / `emit` (events), `el` (DOM helper), `icon` |
@@ -61,7 +61,7 @@ There is no build step; `extension/` is loaded unpacked as is.
 | `extension/app/download.js` | Registers no view: sets `KeepKeepApp.saved.bulkDownload` (the bulk bar's Download button for selected media), which sends the `download-keys` message to an open Instagram tab; with none open it shows a notice with an "Open Instagram" link |
 | `extension/app/settings.js` | Settings, Backup (export / import) and About views; import was folded in here (old `import.html` is gone). The backup format and merge rules are in `basket.js` (`exportData`, `importData`): import only adds, never deletes; every record is checked like untrusted input (`cleanRecord`: known fields only, pictures only as `data:image`, links only to www.instagram.com, invalid records left out and counted); the backup's settings are never set by themselves, they are offered (`settings` in the result, `applyBackupSettings`). Bump `BACKUP_VERSION` and keep reading old versions if the format changes |
 | `extension/app/welcome.js` | First-run welcome view `app.html#welcome` (opened by `background.js` only on install), styled like the store images: the app headline first, steps, then the trust badges as the supporting line. The privacy message is never the headline |
-| `extension/app/whats-new.js` | `WHATS_NEW` notes per version, `shouldShowWhatsNew(previous, current)`, `pagesToOpen(details, version)`; also loaded by `background.js` via `importScripts` (no DOM in the decision code), the view is registered only in the app page. Add notes for each minor release |
+| `extension/app/whats-new.js` | `WHATS_NEW` notes per version, `shouldShowWhatsNew(previous, current)`, `pagesToOpen(details, version)`; also loaded by `background.js` via `importScripts` (no DOM in the decision code), the view is registered only in the app page. Notes: `title`, `lead`, `cards`, `more` per minor version (patches show the minor's, `notesVersion`); the page also shows the user's own saves, or `images/sample` (public domain, sources in its README) when there are fewer than five. Add notes for each minor release |
 | `extension/popup.*` | Popup: lists, single-pane settings slide (opens only via ⚙) |
 | `ROADMAP.md` | Planned / under consideration / done |
 | `documentation/` | User documentation, one Markdown file per section; `README.md` has the contents, the status of each section and the writing rules. Source for the website, then the store texts, then What's new. `_sources/` = raw unchecked notes from the code, not published |
@@ -133,7 +133,11 @@ shared jobs live in one place and every part uses it:
 - Counts ("3 files"), post / story addresses: `basket.js` (`KeepKeep.plural`, `postUrl`, `storyUrl`, `profileUrl`, `parse`).
 - The story on screen (highlights and an account's stories): `storyOnScreen(pks)` in `buttons.js`, with `storyIdOnScreen` and `progressPosition`.
 - Stories the page loaded: `stories-main.js` → `instagram.js` (`pageReels`, `pageHighlight`, `pageUserStories`).
+- Whether the user is typing (every page-wide key): `KeepKeep.isTyping(e)` in `basket.js`; never `e.target` (KeepKeep's fields are in shadow roots).
+- Instagram's 429: `instagram.js` stores `limitedAt`; background work asks `InstaApi.isLimited()` and rests 6 h.
+- Details for a saved item: `KeepKeep.updateMedia` (never brings back a removed one), not `saveMedia`.
 - App page: trust badges and line (`KeepKeepApp.trustTags`, `TRUST_LINE`), dates (`when`, `fullDate`), `svg`, in `app/core.js`.
+- A failed download, wherever it starts: `failed(job, target, e)` in `content.js` (card text + `download-failed` → `recordFailure` in `background.js`); it leaves the list through `clearFailures`. New download paths pass a `target` (`targetFor`) to `save`.
 - Lists: every UI changes lists through `basket.js` (`createList`, `setInList`, `setInListMany`, …).
 - Removing a saved item: no question anywhere, and Undo (Instagram's buttons and the corner card, the app's toast, the popup's `#undo`), through `KeepKeep.remove` / `restore`.
 
@@ -143,6 +147,16 @@ were checked.
 
 ## Hard-won fixes (don't regress)
 
+- Stories the page loaded (`stories-main.js`, `newest`): a newer answer with an
+  unseen story replaces the reel; inline JSON is read once only. Keeping the
+  longer list downloaded yesterday's stories in tabs left open.
+- Story bar: Download = only the story on screen, Download all (and D) = all.
+- `progressPosition` (`buttons.js`): the playing segment's fill is moved with
+  `translateX(-100% → 0)`, so in the first segment it lies outside the story
+  card (verified 2026-12-22). Count fills by their segment, never by position.
+- Several downloads at once: everybody waits for the same `ensureHelper()` promise
+  (`background.js`). `offscreen.hasDocument()` is already true while the page loads,
+  and a `build` sent then is lost ("Couldn't download"; verified 2026-12-22).
 - Button scanning is **throttled, not debounced** (a debounce starved while
   Instagram kept mutating the DOM), plus a 1 s `setInterval` safety net;
   hidden posts are skipped and a WeakMap re-adds action groups Instagram

@@ -3,18 +3,20 @@
 // `downloaded` holds each file by Instagram's id of the photo / video
 // ({ id, top, at, dl, name }); `posts` holds each post or story downloaded
 // ({ key, url, username, type, files, at, thumb }) for the app's Downloads
-// view. IndexedDB of the extension's own origin: the service worker writes,
+// view; `failed` holds what couldn't be downloaded, until it is ({ id, kind,
+// key, only, url, username, thumb, reason, tries, at }). IndexedDB of the extension's own origin: the service worker writes,
 // the app page reads (and forgets). Kept apart from chrome.storage, so the
 // pages listening there don't re-render on every file and users' saved data
 // is never touched. Losing it only means files are downloaded again.
 const KeepKeepDownloads = (() => {
   let db = null;
   const open = () => (db ||= new Promise((resolve, reject) => {
-    const req = indexedDB.open('keepkeep', 2);
+    const req = indexedDB.open('keepkeep', 3);
     req.onupgradeneeded = () => {
       const d = req.result;
       if (!d.objectStoreNames.contains('downloaded')) d.createObjectStore('downloaded', { keyPath: 'id' });
       if (!d.objectStoreNames.contains('posts')) d.createObjectStore('posts', { keyPath: 'key' });
+      if (!d.objectStoreNames.contains('failed')) d.createObjectStore('failed', { keyPath: 'id' });
     };
     req.onsuccess = () => {
       const d = req.result;
@@ -41,6 +43,11 @@ const KeepKeepDownloads = (() => {
     putPost: (rec) => run('posts', 'readwrite', (s) => s.put(rec)),
     posts: () => run('posts', 'readonly', (s) => s.getAll()),
     forgetPost: (key) => run('posts', 'readwrite', (s) => s.delete(key)),
+    failures: () => run('failed', 'readonly', (s) => s.getAll()),
+    failure: (id) => run('failed', 'readonly', (s) => s.get(id)),
+    putFailure: (rec) => run('failed', 'readwrite', (s) => s.put(rec)),
+    forgetFailure: (id) => run('failed', 'readwrite', (s) => s.delete(id)),
+    forgetFailures: () => run('failed', 'readwrite', (s) => s.clear()),
     // The records of files whose Chrome download is one of `ids` (deleted from the folder).
     forgetFiles: (ids) => run('downloaded', 'readwrite', (s) => {
       const gone = new Set(ids);

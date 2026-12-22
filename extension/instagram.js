@@ -36,14 +36,28 @@ var InstaApi = (() => {
     return r ? { username: r.user.username?.toLowerCase() || null, pks: r.items.map((it) => String(it.pk)) } : null;
   }
 
+  // Instagram's "too many requests" (429) lasts for hours or days. When it was
+  // last seen is stored, so background work rests in every tab and after a
+  // reload; what the user asks for is still tried.
+  const LIMIT_REST = 6 * 60 * 60 * 1000;
+  async function noteLimit(res) {
+    if (res.status === 429) await chrome.storage.local.set({ limitedAt: Date.now() }).catch(() => {});
+  }
+  async function isLimited() {
+    const { limitedAt } = await chrome.storage.local.get('limitedAt');
+    return Date.now() - (limitedAt || 0) < LIMIT_REST;
+  }
+
   async function json(path) {
     const res = await fetch(path, { credentials: 'include', headers: { 'X-IG-App-ID': APP_ID } });
+    await noteLimit(res);
     if (!res.ok) throw new Error(`${path}: ${res.status}`);
     return res.json();
   }
 
   async function meta(path) {
     const res = await fetch(path, { credentials: 'include' });
+    await noteLimit(res);
     if (!res.ok) throw new Error(`${path}: ${res.status}`);
     const doc = new DOMParser().parseFromString(await res.text(), 'text/html');
     const read = (name) =>
@@ -241,7 +255,8 @@ var InstaApi = (() => {
     const userId = first.user?.pk || first.user?.id;
     if (userId) {
       const seen = (await pageReel(String(userId)))?.items;
-      if (seen?.length) reelItems = seen;
+      // Only if the story asked for is among them: else they are older ones.
+      if (seen?.some((it) => String(it.pk) === String(pk))) reelItems = seen;
       else {
         try {
           const j = await json(`/api/v1/feed/reels_media/?reel_ids=${encodeURIComponent(userId)}`);
@@ -308,5 +323,5 @@ var InstaApi = (() => {
     return null;
   }
 
-  return { profile, media, mediaFiles, filesOf, dashOf, story, storyReel, highlight, pageHighlight, pageUserStories, thumbnail, codeToId, fileKey };
+  return { profile, media, mediaFiles, filesOf, dashOf, story, storyReel, highlight, pageHighlight, pageUserStories, thumbnail, codeToId, fileKey, isLimited };
 })();

@@ -87,12 +87,14 @@ Download stories and highlights
 
 | You download | You get |
 | --- | --- |
-| A story | Every story the account has up now, oldest first |
-| A highlight | Every story in the highlight, in its order |
+| **Download** on a story or highlight | Only the story on screen |
+| **Download all** on a story | Every story the account has up now, oldest first |
+| **Download all** on a highlight | Every story in the highlight, in its order |
 | A saved highlight story (from the app) | That one story |
 | Download again (from the app) | That one story |
 
-- Click the download button on the story, or press **D**.
+- The story has two download buttons: one arrow for only this story, an arrow
+  over a stack for all of them. **D** downloads all of them too.
 - Videos follow your Video quality setting (up to 1080p), photos come in the
   largest size Instagram has.
 - File names: `<account>_<date and time of the story>_story.jpg`, and
@@ -104,5 +106,3 @@ Download stories and highlights
 
 - Only stories you can see on Instagram can be downloaded, and only while they
   are up (24 hours). Highlights stay as long as their owner keeps them.
-- Right after an account's stories open, KeepKeep sometimes can't tell the
-  first story yet, when it is a video. Go to the next story and it works.

@@ -42,7 +42,7 @@ var KeepKeepDrop = (() => {
     if (info.type && !isHighlight) update.type = info.type;
     if (info.expiresAt && !isHighlight) update.expiresAt = info.expiresAt * 1000;
     if (thumb) update.thumb = thumb;
-    return KeepKeep.saveMedia(update);
+    return KeepKeep.updateMedia(update); // null if it was removed meanwhile
   }
 
   // Adds a profile or a media item: a URL, or an item the buttons already
@@ -67,6 +67,7 @@ var KeepKeepDrop = (() => {
     if (await KeepKeep.getMedia(item.key)) return { state: 'dup', text: 'Already in media', recordKey };
     await KeepKeep.saveMedia({ ...item, addedAt: Date.now(), lists: [] });
     const saved = await enrichMedia(item);
+    if (!saved) return { state: 'bad', text: 'Removed from KeepKeep' }; // while its details were loading
     if (saved.username) await ensureUser(saved.username);
     return {
       state: 'done',
@@ -76,19 +77,22 @@ var KeepKeepDrop = (() => {
   }
 
   // Fills in details that couldn't be fetched when something was added
-  // (network errors etc.) in the background while Instagram is open.
+  // (network errors etc.) in the background while Instagram is open. Once
+  // Instagram answers "too many requests", this rests for some hours, in every tab.
   async function fillMissing() {
     const { profiles, media, users } = await KeepKeep.load();
     const stale = (x) => !x?.triedAt || Date.now() - x.triedAt > RETRY_AFTER;
     const usernames = new Set([...profiles.map((p) => p.username), ...media.map((m) => m.username).filter(Boolean)]);
     const jobs = [
       ...media.filter((m) => (!m.username || (m.code && !m.thumb)) && stale(m)).map((m) => async () => {
+        if (!(await KeepKeep.getMedia(m.key))) return; // removed since the list was read
         const saved = await enrichMedia(m);
-        if (saved.username) await ensureUser(saved.username);
+        if (saved?.username) await ensureUser(saved.username);
       }),
       ...[...usernames].filter((u) => !users[u]?.pic && stale(users[u])).map((u) => () => enrichUser(u)),
     ];
     for (const job of jobs.slice(0, 10)) {
+      if (await InstaApi.isLimited()) return;
       await job().catch(() => {});
       await new Promise((r) => setTimeout(r, 1000));
     }
@@ -171,6 +175,13 @@ var KeepKeepDrop = (() => {
       const round = stopRound;
       queue = queue.then(() => downloadKeys(keys, msg.force === true, round));
     }
+    // "Try again" in the Downloads view: what couldn't be downloaded before.
+    if (msg?.type === 'retry-downloads' && Array.isArray(msg.items)) {
+      const items = msg.items.filter((t) => typeof t?.key === 'string' && /^[\w-]{1,80}$/.test(t.key));
+      sendResponse({ ok: true, started: items.length });
+      const round = stopRound;
+      queue = queue.then(() => retry(items, round));
+    }
   });
 
   const newJob = () => Math.random().toString(36).slice(2); // a download's id, for the card and the worker
@@ -198,10 +209,10 @@ var KeepKeepDrop = (() => {
     stopped.clear();
     for (const again of resumers.splice(0)) again();
   };
-  function resumeFiles(username, files, videoQuality) {
+  function resumeFiles(target, username, files, videoQuality) {
     const job = newJob();
     KeepKeepPanel.downloads.start(job);
-    save(job, username, files, videoQuality).catch(() => KeepKeepPanel.downloads.fail(job, "Couldn't download these files"));
+    save(job, target, username, files, videoQuality).catch((e) => failed(job, target, e));
   }
 
   // Requests run strictly one after another, with a pause between posts.
@@ -224,6 +235,75 @@ var KeepKeepDrop = (() => {
         else await downloadStory(key.slice(6));
       } catch { /* the balloon already says it failed */ }
     }
+  }
+
+  // Files saved before are skipped as usual, so a retry adds only what is
+  // missing. When Instagram says "too many requests", the rest isn't tried.
+  async function retry(items, round) {
+    for (let i = 0; i < items.length; i++) {
+      if (i) await new Promise((r) => setTimeout(r, POST_GAP));
+      if (stopRound !== round) return; // still in the list
+      const { kind, key, only } = items[i];
+      lastReason = null;
+      if (kind === 'post') await download(key, only || undefined);
+      else if (kind === 'stories') await downloadStory(key);
+      else if (kind === 'highlight') await downloadHighlight(key);
+      else await downloadStoryItem(key, kind === 'highlight-story' ? 'highlight' : 'story');
+      if (lastReason === 'limit') return;
+    }
+  }
+
+  // ---- What couldn't be downloaded ----
+
+  // What the page shows of a post or story when it is asked for: its owner and
+  // picture. If Instagram refuses, nothing else would say which one it was.
+  function seenOnPage(kind, key) {
+    const place = KeepKeep.parse(location.href);
+    if (kind !== 'post') {
+      const user = location.pathname.match(/^\/stories\/([\w.]+)\//)?.[1];
+      return { username: user && user !== 'highlights' ? user.toLowerCase() : null, url: user ? location.origin + location.pathname : null };
+    }
+    const link = [...document.querySelectorAll('a[href*="/p/"], a[href*="/reel/"]')].find((a) => KeepKeep.parse(a.href)?.code === key);
+    const box = link?.closest('article') || (link?.querySelector('img') ? link : place?.code === key ? document.querySelector('main') : null);
+    const pic = [...(box?.querySelectorAll('img') || [])].find((i) => i.clientWidth >= 100);
+    const owner = [...(box?.querySelectorAll('a[href]') || [])].map((a) => KeepKeep.parse(a.href)).find((p) => p?.kind === 'profile');
+    return { username: owner?.username || (place?.kind === 'profile' ? place.username : null), thumb: pic?.currentSrc || pic?.src || null };
+  }
+
+  function targetFor(kind, key, only) {
+    let seen = {};
+    try { seen = seenOnPage(kind, key); } catch {} // only for show
+    return { kind, key, ...(only && { only }), username: seen.username || null, thumb: seen.thumb || null, url: seen.url || null };
+  }
+
+  function reasonOf(e) {
+    const m = String(e?.message || e);
+    if (/context invalidated/i.test(m)) return 'reload';
+    if (/failed to fetch|network/i.test(m)) return 'network';
+    if (/HTTP \d|not a photo or video|empty file/.test(m)) return 'file';
+    if (/: 429$/.test(m)) return 'limit';
+    if (/: 40[13]$/.test(m)) return 'login';
+    if (/: 404$/.test(m)) return 'gone';
+    return 'other';
+  }
+
+  const WHAT = { post: 'post', story: 'story', 'highlight-story': 'story', stories: 'stories', highlight: 'highlight' };
+  let lastReason = null;
+  // Says which one in the card, and notes it for the Downloads view.
+  async function failed(job, target, e) {
+    const reason = lastReason = reasonOf(e);
+    const what = WHAT[target.kind];
+    const say = () => KeepKeepPanel.downloads.fail(job, target.username ? `Couldn't download @${target.username}'s ${what}`
+      : `Couldn't download ${what === 'stories' ? 'these' : 'this'} ${what}`, reason === 'reload' ? 'Reload the page and try again' : 'Try again in KeepKeep → Downloads');
+    if (reason === 'reload') return say(); // the extension was updated: nothing can be stored from here
+    const saved = target.username && target.thumb ? null
+      : await KeepKeep.getMedia(target.kind === 'post' ? target.key : 'story:' + target.key).catch(() => null);
+    target.username ||= saved?.username || null;
+    target.thumb ||= saved?.thumb || null;
+    target.url ||= target.kind === 'post' ? KeepKeep.postUrl(target.key) : target.kind === 'highlight' ? `https://www.instagram.com/stories/highlights/${target.key}/`
+      : saved?.url || (target.username ? KeepKeep.storyUrl(target.username, target.key) : 'https://www.instagram.com/');
+    say();
+    await chrome.runtime.sendMessage({ type: 'download-failed', target, reason }).catch(() => {});
   }
 
   // The profile and/or post open in this tab: { profile, media: { key, code, url } }.
@@ -261,12 +341,15 @@ var KeepKeepDrop = (() => {
   // photo, matched by file name across sizes) or { index }. Its file keeps
   // the name it gets when the whole album is downloaded.
   async function download(code, only, force = false) {
+    const target = targetFor('post', code, only);
     const job = newJob();
     const ui = KeepKeepPanel.downloads;
     ui.start(job);
     try {
       const { photoSize, videoQuality } = await KeepKeepSettings.get();
       const post = await InstaApi.mediaFiles(code, { originals: photoSize === 'original' });
+      target.username = post.username || target.username;
+      target.thumb = post.thumbUrl || target.thumb;
       if (!post.files.length) throw new Error('no files');
       const stamp = compactTime(post.takenAt ? post.takenAt * 1000 : Date.now());
       const base = `${post.username || 'instagram'}_${stamp}`;
@@ -283,36 +366,38 @@ var KeepKeepDrop = (() => {
           : files.filter((_, i) => i === only.index);
         if (files.length !== 1) throw new Error('item not found');
       }
-      await save(job, post.username, files, videoQuality, force);
+      await save(job, target, post.username, files, videoQuality, force);
       return true;
-    } catch {
-      ui.fail(job, "Couldn't download this post");
+    } catch (e) {
+      await failed(job, target, e);
       return false;
     }
   }
 
   // Downloads all of the account's current stories at once (starting from the
   // one on screen), named <username>_<YYMMDDHHmm of each story>_story.<ext>.
-  const downloadStory = (pk) => downloadStoryItems(() => InstaApi.storyReel(pk), 'story', "Couldn't download these stories");
+  const downloadStory = (pk) => downloadStoryItems(() => InstaApi.storyReel(pk), 'story', targetFor('stories', pk));
 
   // A whole highlight (/stories/highlights/<id>/), as <username>_<YYMMDDHHmm>_highlight.<ext>.
-  const downloadHighlight = (id) => downloadStoryItems(() => InstaApi.highlight(id), 'highlight', "Couldn't download this highlight");
+  const downloadHighlight = (id) => downloadStoryItems(() => InstaApi.highlight(id), 'highlight', targetFor('highlight', id));
 
-  // Just one story (from KeepKeep's own page): a saved story from a
+  // Just one story: the one on screen (the story bar), a saved story from a
   // highlight, or "Download again" for one in the Downloads view.
   const downloadStoryItem = (pk, suffix = 'story', force = false) => downloadStoryItems(async () => {
     const s = await InstaApi.story(pk);
     return { username: s.username, items: [{ takenAt: s.takenAt, files: s.files }] };
-  }, suffix, "Couldn't download this story", force);
+  }, suffix, targetFor(suffix === 'highlight' ? 'highlight-story' : 'story', pk), force);
 
   // Saves story items – { username, items: [{ takenAt, files }] } from `load` –
   // one file each, named <username>_<YYMMDDHHmm>_<suffix>[_n].<ext>.
-  async function downloadStoryItems(load, suffix, failText, force = false) {
+  async function downloadStoryItems(load, suffix, target, force = false) {
     const job = newJob();
     const ui = KeepKeepPanel.downloads;
     ui.start(job);
     try {
       const reel = await load();
+      target.username = reel.username || target.username;
+      target.thumb = reel.items[0]?.files[0]?.thumb || target.thumb;
       const { videoQuality } = await KeepKeepSettings.get();
       const user = reel.username || 'instagram';
       const files = [];
@@ -329,10 +414,10 @@ var KeepKeepDrop = (() => {
         }
       }
       if (!files.length) throw new Error('no files');
-      await save(job, reel.username, files, videoQuality, force);
+      await save(job, target, reel.username, files, videoQuality, force);
       return true;
-    } catch {
-      ui.fail(job, failText);
+    } catch (e) {
+      await failed(job, target, e);
       return false;
     }
   }
@@ -341,10 +426,10 @@ var KeepKeepDrop = (() => {
   // KeepKeep saved before are skipped there (specs/2026-10-28-no-duplicate-
   // downloads.md); the card then offers "Download again", which saves just
   // those, with `force`.
-  async function save(job, username, files, videoQuality, force = false) {
+  async function save(job, target, username, files, videoQuality, force = false) {
     const ui = KeepKeepPanel.downloads;
     if (stopped.has(job)) { // stopped while Instagram was asked
-      resumers.push(() => resumeFiles(username, files, videoQuality));
+      resumers.push(() => resumeFiles(target, username, files, videoQuality));
       return ui.finish(job, { stopped: true });
     }
     ui.items(job, { username, files });
@@ -352,7 +437,7 @@ var KeepKeepDrop = (() => {
     const groups = [...new Set(files.map((f) => f.g).filter(Boolean))]
       .map((g) => ({ ...g, files: files.flatMap((f, i) => (f.g === g ? [i] : [])) }));
     const res = await chrome.runtime.sendMessage({
-      type: 'download', job, mode: KeepKeepSettings.value('videoQuality', videoQuality), force, groups,
+      type: 'download', job, mode: KeepKeepSettings.value('videoQuality', videoQuality), force, groups, target,
       files: files.map(({ id, url, fallback, dash, filename }) => ({ id, url, fallback, dash, filename })),
     });
     if (!res?.ok) throw new Error(res?.error || 'failed');
@@ -361,16 +446,16 @@ var KeepKeepDrop = (() => {
     if (halted) {
       const done = new Set([...(res.saved || []), ...(res.skipped || [])]);
       const rest = files.filter((_, i) => !done.has(i));
-      if (rest.length) resumers.push(() => resumeFiles(username, rest, videoQuality));
+      if (rest.length) resumers.push(() => resumeFiles(target, username, rest, videoQuality));
     }
-    ui.finish(job, { ...res, stopped: halted, posts: groups.map((g) => g.key), again: skipped.length ? () => downloadAgain(username, skipped, videoQuality) : null });
+    ui.finish(job, { ...res, stopped: halted, posts: groups.map((g) => g.key), again: skipped.length ? () => downloadAgain(target, username, skipped, videoQuality) : null });
     stopped.delete(job);
   }
 
-  function downloadAgain(username, files, videoQuality) {
+  function downloadAgain(target, username, files, videoQuality) {
     const job = newJob();
     KeepKeepPanel.downloads.start(job);
-    save(job, username, files, videoQuality, true).catch(() => KeepKeepPanel.downloads.fail(job, "Couldn't download these files"));
+    save(job, target, username, files, videoQuality, true).catch((e) => failed(job, target, e));
   }
 
   // 2025-07-27 14:32 → "2507271432" (local time)
@@ -385,5 +470,5 @@ var KeepKeepDrop = (() => {
     return m ? m[1].toLowerCase().replace('jpeg', 'jpg') : file.kind === 'video' ? 'mp4' : 'jpg';
   }
 
-  return { run, remove, download, downloadStory, downloadHighlight };
+  return { run, remove, download, downloadStory, downloadStoryItem, downloadHighlight };
 })();

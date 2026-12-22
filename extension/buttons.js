@@ -5,7 +5,8 @@
 //   - on hover over post thumbnails (profile grid, explore)
 //   - next to the Follow button on profile pages
 //   - "Profile", "Media" and "Download" icons in the right-hand action column of the Reels viewer
-//   - the same three in a small bar on the story on screen (story viewer), plus D to download it
+//   - Profile, Media, Download (this story) and Download all in a small bar on the
+//     story on screen (story viewer), plus D to download all
 //
 // Instagram's markup has no stable class names and its labels are localized, so
 // buttons are anchored on things that rarely change: post links, <time>
@@ -27,6 +28,8 @@
     media: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="13" height="13" rx="3"/><circle cx="6.5" cy="7.5" r="1.2" fill="currentColor" stroke="none"/><path d="M2.5 13.5l3.5-3.5 5.5 5.5"/><path d="M19 14.5v7M15.5 18h7"/></svg>',
     mediaFilled: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path fill="currentColor" stroke="none" fill-rule="evenodd" d="M5 2h7a4 4 0 0 1 4 4v7a4 4 0 0 1-4 4H5a4 4 0 0 1-4-4V6a4 4 0 0 1 4-4zM6.5 5.8a1.7 1.7 0 1 0 0 3.4 1.7 1.7 0 0 0 0-3.4zM3 13.3v.2A1.5 1.5 0 0 0 4.5 15h6.3l-4.8-4.8z"/><path d="M15.5 18.5l2.5 2.5 4.5-5"/></svg>',
     trash: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V4h6v3"/></svg>',
+    // Several files: the arrow into a stack of trays.
+    downloadAll: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2.5v9M8 7.5l4 4 4-4"/><path d="M4 12v1.5A2.5 2.5 0 0 0 6.5 16h11a2.5 2.5 0 0 0 2.5-2.5V12"/><path d="M4 17.5V19a2.5 2.5 0 0 0 2.5 2.5h11A2.5 2.5 0 0 0 20 19v-1.5"/></svg>',
     download: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3.5v12M7 10.5l5 5 5-5"/><path d="M4 16.5v2a2.5 2.5 0 0 0 2.5 2.5h11a2.5 2.5 0 0 0 2.5-2.5v-2"/></svg>',
   };
 
@@ -419,7 +422,7 @@
   addEventListener('keydown', (e) => {
     if (e.key !== 'd' && e.key !== 'D') return;
     if (e.metaKey || e.ctrlKey || e.altKey || location.pathname.startsWith('/stories/')) return;
-    if (e.target.closest?.('input, textarea, [contenteditable="true"]')) return;
+    if (KeepKeep.isTyping(e)) return;
     const under = document.elementFromPoint(pointer.x, pointer.y);
     if (!under) return;
     for (const group of document.querySelectorAll('[data-keepkeep="action-group"]')) {
@@ -640,7 +643,7 @@
 
   // ---- Story viewer (/stories/<username>/<id>/) ----
   //
-  // Profile, Media and Download for the story on screen: a small vertical pill
+  // Profile, Media, Download and Download all for the story on screen: a small vertical pill
   // on the story's right edge, centred, shown while the pointer is over the
   // story. The story is found by its shape (a tall card in the middle of the
   // window). The story item comes from the address bar, or – when Instagram
@@ -720,8 +723,12 @@
     const rows = new Map();
     for (const d of document.querySelectorAll('div')) {
       const r = d.getBoundingClientRect();
-      if (!r.height || r.height > 4 || r.width < 1 || r.top < card.top || r.top > card.top + 60 || r.left < card.left - 1 || r.right > card.right + 1) continue;
+      if (!r.height || r.height > 4 || r.width < 1 || r.top < card.top || r.top > card.top + 60) continue;
       const k = Math.round(r.top);
+      // A fill slides in from the left: in the first segment it starts outside
+      // the card. It counts by the segment it is in, not by its place.
+      const inCard = r.left >= card.left - 1 && r.right <= card.right + 1;
+      if (!inCard && !rows.get(k)?.includes(d.parentElement)) continue;
       rows.set(k, [...(rows.get(k) || []), d]);
     }
     const row = [...rows.values()].sort((a, b) => b.length - a.length)[0];
@@ -843,13 +850,22 @@
       storyBar.append(
         makeButton('story', profileTarget, { icon: 'profile', label: 'Profile', title: 'Save this profile to KeepKeep', dark: true }),
         makeButton('story', mediaTarget, { icon: 'media', label: 'Media', title: 'Add this story to Media', dark: true }),
-        makeCommandButton('story', downloadCurrentStory, { icon: 'download', label: 'Download', title: 'Download all of these stories (D)', dark: true }),
+        makeCommandButton('story', downloadStoryOnScreen, { icon: 'download', label: 'Download', title: 'Download only this story', dark: true }),
+        makeCommandButton('story', downloadCurrentStory, { icon: 'downloadAll', label: 'Download all', title: 'Download all of these stories (D)', dark: true }),
       );
       document.body.appendChild(storyBar);
     }
     placeStoryBar();
   }
 
+  // Only the story being watched (of an account or a highlight).
+  async function downloadStoryOnScreen() {
+    const s = currentStory();
+    if (s?.key) await KeepKeepDrop.downloadStoryItem(s.key.slice(6), s.highlightId ? 'highlight' : 'story');
+    else KeepKeepPanel.showError("Couldn't tell which story this is");
+  }
+
+  // Every story of the account, or of the highlight.
   async function downloadCurrentStory() {
     const s = currentStory();
     if (s?.highlightId) await KeepKeepDrop.downloadHighlight(s.highlightId);
@@ -858,11 +874,11 @@
     else KeepKeepPanel.showError("Couldn't tell which story this is");
   }
 
-  // D downloads the story on screen (not while typing a reply).
+  // D downloads all of these stories (not while typing a reply).
   addEventListener('keydown', (e) => {
     if (e.key !== 'd' && e.key !== 'D') return;
     if (e.metaKey || e.ctrlKey || e.altKey || !location.pathname.startsWith('/stories/')) return;
-    if (e.target.closest?.('input, textarea, [contenteditable="true"]')) return;
+    if (KeepKeep.isTyping(e)) return;
     const s = currentStory();
     if (!s?.key && !s?.highlightId && !s?.anyPk) return;
     e.preventDefault();

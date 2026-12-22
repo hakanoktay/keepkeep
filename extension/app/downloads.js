@@ -8,12 +8,16 @@
 (() => {
   const { el, icon, view, state } = KeepKeepApp;
   let records = []; // newest first
+  let failures = []; // what couldn't be downloaded, newest first
+  let missed = null;
+  const trying = new Map(); // id → when "Try again" was clicked
   let grid = null, empty = null, countLine = null, q = '';
 
   const { plural } = KeepKeep;
 
   async function load() {
     records = (await KeepKeepDownloads.posts().catch(() => [])).sort((a, b) => b.at - a.at);
+    failures = (await KeepKeepDownloads.failures().catch(() => [])).sort((a, b) => b.at - a.at);
     state.downloads = records.length;
     KeepKeepApp.renderNav();
     paint();
@@ -34,7 +38,57 @@
 
   const shown = () => records.filter((r) => !q || (r.username || '').includes(q.toLowerCase().replace(/^@/, '')));
 
+  // "Not downloaded": which one, why, and Try again. Shown only when there is
+  // something in it; a line leaves by itself once it is downloaded.
+  const KINDS = { post: 'Post', story: 'Story', 'highlight-story': 'Story in a highlight', stories: 'All stories', highlight: 'Highlight' };
+  const WHY = {
+    limit: 'Instagram asked for a pause (too many requests). Try again later.',
+    login: "Instagram refused it. Check that you're signed in and can see it.",
+    gone: "Instagram can't find it. It may have been deleted.",
+    network: 'The connection was lost.',
+    file: "Instagram didn't send the file.",
+    disk: "Chrome couldn't save the file. Is there space on your disk?",
+    other: "It didn't work this time.",
+  };
+  const RETRY_WAIT = 60_000; // no answer for this long (stopped, tab closed): can be tried again
+  const isTrying = (f) => { const t = trying.get(f.id); return t > f.at && Date.now() - t < RETRY_WAIT; };
+
+  async function tryAgain(list) {
+    const now = Date.now();
+    for (const f of list) trying.set(f.id, now);
+    paintMissed();
+    if (await KeepKeepApp.retryDownloads(list)) setTimeout(paintMissed, RETRY_WAIT + 100);
+    else { for (const f of list) trying.delete(f.id); paintMissed(); }
+  }
+
+  function missedRow(f) {
+    const busy = isTrying(f);
+    const name = f.username ? '@' + f.username : KINDS[f.kind] || 'Post';
+    return el('li', { 'data-id': f.id },
+      f.thumb ? el('img', { src: f.thumb, alt: '' }) : el('span', { class: 'no-pic' }, icon(f.kind === 'post' ? 'post' : 'story')),
+      el('div', { class: 'what' },
+        el('div', { class: 'who' }, el('a', { href: f.url, target: '_blank', rel: 'noopener', title: 'Open on Instagram', text: name }),
+          el('span', { text: [f.username && KINDS[f.kind], KeepKeepApp.when(f.at), f.tries > 1 && `tried ${f.tries} times`].filter(Boolean).join(' · ') })),
+        el('div', { class: 'why', text: WHY[f.reason] || WHY.other })),
+      el('button', { type: 'button', class: 'btn retry', disabled: busy, onclick: () => tryAgain([f]) }, busy ? 'Trying…' : 'Try again'),
+      el('button', { type: 'button', class: 'drop', title: 'Remove from this list', 'aria-label': `Remove ${name} from this list`,
+        onclick: async () => { await KeepKeepDownloads.forgetFailure(f.id); load(); } }, icon('close')));
+  }
+
+  function paintMissed() {
+    if (!missed?.isConnected) return;
+    missed.hidden = !failures.length;
+    if (!failures.length) return missed.replaceChildren();
+    const idle = failures.filter((f) => !isTrying(f));
+    missed.replaceChildren(
+      el('div', { class: 'missed-head' }, el('h2', { text: `Not downloaded (${failures.length})` }),
+        failures.length > 1 ? el('button', { type: 'button', class: 'btn primary', id: 'retry-all', disabled: !idle.length, onclick: () => tryAgain(idle) }, 'Try all again') : null,
+        failures.length > 1 ? el('button', { type: 'button', class: 'link-btn', id: 'clear-missed', onclick: async () => { await KeepKeepDownloads.forgetFailures(); load(); } }, 'Clear') : null),
+      el('ul', {}, failures.map(missedRow)));
+  }
+
   function paint() {
+    paintMissed();
     if (!grid?.isConnected) return;
     const list = shown();
     grid.replaceChildren(...list.map(card));
@@ -102,7 +156,8 @@
     const p = pop(noteBtn, note, () => { try { localStorage.setItem(SEEN, '1'); } catch {} });
     let seen = false;
     try { seen = localStorage.getItem(SEEN) === '1'; } catch {}
-    if (!seen) { note.hidden = false; p.btn.setAttribute('aria-expanded', 'true'); }
+    // Not over the list of what couldn't be downloaded: that comes first.
+    if (!seen) KeepKeepDownloads.failures().catch(() => []).then((f) => { if (!f.length && note.isConnected) showPop(p, true); });
     return el('div', { class: 'toolbar downloads-toolbar' },
       el('label', { class: 'search' }, icon('search'),
         el('input', { id: 'search', type: 'search', placeholder: 'Search owner', value: q, autocomplete: 'off',
@@ -131,7 +186,8 @@
         if (e.metaKey || e.ctrlKey || e.shiftKey) { if (r) window.open(r.url, '_blank', 'noopener'); return; }
         KeepKeepApp.saved.openItem?.(c.dataset.key);
       });
-      main.append(controls(), toolbar(), grid, empty);
+      missed = el('section', { class: 'missed', hidden: true, 'aria-label': 'Not downloaded' });
+      main.append(controls(), toolbar(), missed, grid, empty);
       load();
     },
   });

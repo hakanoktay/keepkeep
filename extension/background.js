@@ -15,6 +15,10 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     startDownload(msg, sender.tab?.id).then(sendResponse, (err) => sendResponse({ error: String(err?.message || err) }));
     return true;
   }
+  if (msg?.type === 'download-failed') {
+    recordFailure(msg.target, msg.reason).then(() => sendResponse({ ok: true }), () => sendResponse({ ok: false }));
+    return true;
+  }
   if (msg?.type === 'stop-download' && Array.isArray(msg.jobs)) {
     // Stop in the card: the helper page stops building these jobs.
     for (const job of msg.jobs.filter((j) => typeof j === 'string')) {
@@ -47,7 +51,8 @@ const createdPosts = new Set(); // Downloads-view records this worker made (not 
 
 // `groups`: the posts / stories the files belong to ({ key, url, username,
 // type, thumb, files: [index] }), recorded for the app's Downloads view.
-async function startDownload({ job, mode, files, force, groups }, tabId) {
+// `target`: what the user asked for, for the list of what couldn't be downloaded.
+async function startDownload({ job, mode, files, force, groups, target }, tabId) {
   const allowed = (url) => {
     try {
       const u = new URL(url);
@@ -78,7 +83,10 @@ async function startDownload({ job, mode, files, force, groups }, tabId) {
       return false;
     });
   }
-  if (!files.length) return { ok: true, filenames: [], skipped };
+  if (!files.length) {
+    await clearFailures(target, groups);
+    return { ok: true, filenames: [], skipped };
+  }
   if (stopping.delete(job)) return { ok: true, filenames: [], skipped, saved: [], ids: [], stopped: true };
   jobs.set(job, tabId);
   try {
@@ -89,6 +97,7 @@ async function startDownload({ job, mode, files, force, groups }, tabId) {
       for (const { url } of built.outputs) chrome.runtime.sendMessage({ target: 'offscreen', type: 'revoke', url }).catch(() => {});
       throw new Error('a reply for another download');
     }
+    if (!built.stopped) await clearFailures(target, groups); // before saving: a file Chrome can't write is noted after this
     const ids = [];
     for (const { url, filename, index, top } of built.outputs) {
       const id = await chrome.downloads.download({
@@ -96,7 +105,8 @@ async function startDownload({ job, mode, files, force, groups }, tabId) {
       });
       ids.push(id);
       const file = files.find((f) => f.index === index);
-      releaseWhenDone(id, url, () => file?.id && !trashed.has(id) && KeepKeepDownloads.putFile({ id: file.id, top: !!top, at: Date.now(), dl: id, name: filename }).catch(() => {}));
+      releaseWhenDone(id, url, () => file?.id && !trashed.has(id) && KeepKeepDownloads.putFile({ id: file.id, top: !!top, at: Date.now(), dl: id, name: filename }).catch(() => {}),
+        (error) => !trashed.has(id) && error !== 'USER_CANCELED' && recordFailure(target, 'disk').catch(() => {}));
     }
     recordPosts(groups, built.outputs.map((o) => o.index)).catch(() => {});
     return { ok: true, filenames: built.outputs.map((o) => o.filename), skipped, saved: built.outputs.map((o) => o.index), ids, ...(built.stopped && { stopped: true }) };
@@ -139,11 +149,57 @@ function safeName(name) {
 
 let helperReady = null;
 async function ensureHelper() {
-  if (await chrome.offscreen.hasDocument()) return;
-  helperReady ||= chrome.offscreen.createDocument({
-    url: 'offscreen.html', reasons: ['BLOBS'], justification: 'Fetch Instagram media for download',
-  }).finally(() => { helperReady = null; });
+  // One check for everybody who asks meanwhile: hasDocument() is already true
+  // while the page is still loading, and a download sent then got no answer.
+  helperReady ||= (async () => {
+    if (await chrome.offscreen.hasDocument()) return;
+    await chrome.offscreen.createDocument({
+      url: 'offscreen.html', reasons: ['BLOBS'], justification: 'Fetch Instagram media for download',
+    });
+  })().finally(() => { helperReady = null; });
   await helperReady;
+}
+
+// ---- What couldn't be downloaded ----
+//
+// Kept until it is downloaded or the user removes it, for "Not downloaded" in
+// the app's Downloads view. `target`: { kind: 'post' | 'story' |
+// 'highlight-story' | 'stories' (all of an account's) | 'highlight', key,
+// only (one item of an album), url, username, thumb }.
+const REASONS = ['limit', 'login', 'gone', 'network', 'file', 'disk', 'other'];
+function failureId(t) {
+  if (!['post', 'story', 'highlight-story', 'stories', 'highlight'].includes(t?.kind)) return null;
+  if (typeof t.key !== 'string' || !/^[\w-]{1,80}$/.test(t.key)) return null;
+  return `${t.kind}:${t.key}` + (t.only ? '#' + (t.only.fileKey || t.only.index) : '');
+}
+
+async function recordFailure(target, reason) {
+  const id = failureId(target);
+  let url = null;
+  try { if (new URL(target.url).hostname === 'www.instagram.com') url = target.url; } catch {}
+  if (!id || !url) return;
+  const before = await KeepKeepDownloads.failure(id).catch(() => null);
+  const thumb = String(target.thumb || '').startsWith('data:image/') ? target.thumb
+    : target.thumb ? await thumbnail(target.thumb, 120).catch(() => null) : null;
+  await KeepKeepDownloads.putFailure({
+    id, kind: target.kind, key: target.key, url, only: target.only || null,
+    username: typeof target.username === 'string' ? target.username : before?.username || null,
+    thumb: thumb || before?.thumb || null, reason: REASONS.includes(reason) ? reason : 'other',
+    tries: (before?.tries || 0) + 1, at: Date.now(),
+  });
+  chrome.runtime.sendMessage({ type: 'downloads-changed' }).catch(() => {});
+}
+
+// Downloaded now: off the list. A whole post also covers its single items, and
+// each story downloaded covers its own line.
+async function clearFailures(target, groups) {
+  const id = failureId(target);
+  const stories = (Array.isArray(groups) ? groups : []).map((g) => String(g?.key)).filter((k) => k.startsWith('story:'));
+  const covered = (f) => f.id === id || (id && !target.only && f.id.startsWith(id + '#'))
+    || ((f.kind === 'story' || f.kind === 'highlight-story') && stories.includes('story:' + f.key));
+  const done = (await KeepKeepDownloads.failures().catch(() => [])).filter(covered);
+  for (const f of done) await KeepKeepDownloads.forgetFailure(f.id).catch(() => {});
+  if (done.length) chrome.runtime.sendMessage({ type: 'downloads-changed' }).catch(() => {});
 }
 
 // The posts / stories with at least one file downloaded now, for the app's
@@ -170,18 +226,20 @@ async function recordPosts(groups, indexes) {
 // while a "Save as" window is open); free it afterwards.
 // `onComplete` once the file is written (also if that happened before the
 // listener was added: small files can finish at once).
-function releaseWhenDone(downloadId, url, onComplete) {
+// `onInterrupted(error)` if Chrome couldn't write it (disk full, cancelled…).
+function releaseWhenDone(downloadId, url, onComplete, onInterrupted) {
   let over = false;
-  const end = (state) => {
+  const end = (state, error) => {
     if (over || state === 'in_progress') return;
     over = true;
     chrome.downloads.onChanged.removeListener(listener);
     if (state === 'complete') onComplete?.();
+    else onInterrupted?.(error);
     chrome.runtime.sendMessage({ target: 'offscreen', type: 'revoke', url }).catch(() => {});
   };
-  const listener = (delta) => { if (delta.id === downloadId && delta.state) end(delta.state.current); };
+  const listener = (delta) => { if (delta.id === downloadId && delta.state) end(delta.state.current, delta.error?.current); };
   chrome.downloads.onChanged.addListener(listener);
-  chrome.downloads.search({ id: downloadId }).then(([item]) => item && end(item.state), () => {});
+  chrome.downloads.search({ id: downloadId }).then(([item]) => item && end(item.state, item.error), () => {});
 }
 
 // ---- Files saved before (specs/2026-10-28-no-duplicate-downloads.md) ----

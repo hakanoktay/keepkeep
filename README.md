@@ -27,7 +27,7 @@ Once an item is saved its button turns green and shows **Saved**. Hovering it tu
 
 ### Stories
 
-While the pointer is over a story, a small pill on its right edge has **Profile** (add the owner), **Media** (add the story) and **Download** (all of the account's current stories at once, as `<username>_<YYMMDDHHmm>_story.jpg/.mp4`); **D** does the same. None of these marks the story as seen.
+While the pointer is over a story, a small pill on its right edge has **Profile** (add the owner), **Media** (add the story), **Download** (only this story, as `<username>_<YYMMDDHHmm>_story.jpg/.mp4`) and **Download all** (all of the account's current stories, or the whole highlight); **D** downloads all too. None of these marks the story as seen.
 
 ### Watching stories anonymously
 

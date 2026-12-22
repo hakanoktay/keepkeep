@@ -448,7 +448,7 @@ function renderPageActions() {
     }
     if (action === 'download') {
       b.replaceChildren(icon('download'));
-      b.title = 'Download this post (best quality)';
+      b.title = media.storyPk ? "Download all of this account's stories" : 'Download this post (best quality)';
       continue;
     }
     if (action === 'profile' && !profile) {

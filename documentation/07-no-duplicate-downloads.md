@@ -32,6 +32,10 @@ In the KeepKeep app, **Downloads** lists every post and story KeepKeep
 downloaded, newest first: the picture, the account, the date and how many
 files. Click one for **Download again** and **Save to Media**.
 
+- **Not downloaded**: at the top, only when something couldn't be downloaded.
+  Each line says which post or story it was and why, with **Try again**, or
+  **Try all again** for the whole list. It leaves the list once it is
+  downloaded; × removes it.
 - **Skip downloaded before**: on by default. Turn it off to always download
   everything.
 - **Clear this list**: KeepKeep forgets what it downloaded. Your files stay.

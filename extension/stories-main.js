@@ -35,6 +35,19 @@
   function share(list) {
     if (list.length) window.postMessage({ keepkeep: 'reels', reels: list }, location.origin);
   }
+  // The same reel loaded again (a tab can stay open for days). With a story
+  // not seen before, the new answer is the reel as it is now. Without one it
+  // may be only a part: the known stories stay, with the new answer's fresh
+  // addresses, except those that expired and are no longer in it (a
+  // highlight's stories keep their old expiry, so there none is dropped).
+  function newest(had, now) {
+    const fresh = new Map(now.items.map((it) => [String(it.pk), it]));
+    if (!had) return now;
+    const known = new Set(had.items.map((it) => String(it.pk)));
+    if ([...fresh.keys()].some((pk) => !known.has(pk))) return now;
+    const over = (it) => !now.id.startsWith('highlight:') && it.expiring_at && it.expiring_at * 1000 < Date.now();
+    return { ...now, items: had.items.filter((it) => fresh.has(String(it.pk)) || !over(it)).map((it) => fresh.get(String(it.pk)) || it) };
+  }
   function read(text) {
     if (typeof text !== 'string' || !text.includes('"items"') || !text.includes('reels_media')) return;
     const found = [];
@@ -44,18 +57,24 @@
     }
     const fresh = [];
     for (const r of found) {
-      const had = reels.get(r.id);
-      if (had && had.items.length >= r.items.length) continue; // a later, shorter page of the same reel
-      reels.set(r.id, r);
-      fresh.push(r);
+      const reel = newest(reels.get(r.id), r);
+      reels.delete(r.id); // the latest goes last: the oldest are dropped first
+      reels.set(r.id, reel);
+      fresh.push(reel);
     }
     while (reels.size > 60) reels.delete(reels.keys().next().value);
     share(fresh);
   }
   // Opened from a link, the page comes with its stories already in it, as
   // JSON in the HTML instead of a request.
+  // Each is read once: it is from when the page opened, and read again later
+  // it would replace newer stories.
+  const inlineRead = new WeakSet();
   function readInline() {
+    if (document.readyState === 'loading') return; // may be cut off; read at DOMContentLoaded
     for (const el of document.querySelectorAll('script[type="application/json"]')) {
+      if (inlineRead.has(el)) continue;
+      inlineRead.add(el);
       if (el.textContent.includes('reels_media')) read(el.textContent);
     }
   }
@@ -84,7 +103,8 @@
       for (const [k, v] of body) out += `${k}=${typeof v === 'string' ? v : ''}&`;
       return out;
     }
-    return '';
+    if (body instanceof ArrayBuffer || ArrayBuffer.isView(body)) return new TextDecoder().decode(body);
+    return ''; // a Blob can't be read at once: see fetch below
   }
 
   function isSeen(url, body) {
@@ -97,13 +117,27 @@
 
   const origFetch = window.fetch;
   window.fetch = function (input, init) {
-    const url = typeof input === 'string' ? input : input?.url;
-    if (isSeen(url, init?.body)) {
-      return Promise.resolve(new Response(FAKE, { status: 200, headers: { 'content-type': 'application/json' } }));
+    const request = input instanceof Request ? input : null;
+    const url = request ? request.url : String(input);
+    const fake = () => new Response(FAKE, { status: 200, headers: { 'content-type': 'application/json' } });
+    if (isSeen(url, init?.body)) return Promise.resolve(fake());
+    const send = () => origFetch.apply(this, arguments);
+    // A body inside a Request, or a Blob, can only be read with a wait: only
+    // in anonymous mode, and the request goes out unchanged if it isn't "seen".
+    let later = null;
+    if (enabled()) {
+      if (init?.body instanceof Blob) later = init.body.text();
+      else if (request?.body && !request.bodyUsed && init?.body == null) later = request.clone().text();
     }
-    const answer = origFetch.apply(this, arguments);
+    const answer = later ? later.catch(() => '').then((text) => (isSeen(url, text) ? fake() : send())) : send();
     if (isGraphql(url)) answer.then((res) => res.clone().text()).then(read).catch(() => {});
     return answer;
+  };
+
+  // Beacons have no answer: "true" says it was queued.
+  const origBeacon = navigator.sendBeacon;
+  navigator.sendBeacon = function (url, data) {
+    return isSeen(url, data) || origBeacon.apply(this, arguments);
   };
 
   const origOpen = XMLHttpRequest.prototype.open;

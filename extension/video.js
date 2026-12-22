@@ -336,8 +336,7 @@
   // Keyboard: ← / → skip, Space / K play or pause.
   addEventListener('keydown', (e) => {
     if (e.metaKey || e.ctrlKey || e.altKey) return;
-    const t = e.composedPath()[0];
-    if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) return;
+    if (KeepKeep.isTyping(e)) return;
     const key = e.key;
     if (!['ArrowLeft', 'ArrowRight', ' ', 'k', 'K'].includes(key)) return;
     // Only for the video under the mouse: otherwise the keys keep doing what

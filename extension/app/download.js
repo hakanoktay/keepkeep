@@ -40,26 +40,35 @@
     });
   }
 
+  // Sends the work to an Instagram tab; false (with a notice) if none could take it.
+  async function send(message) {
+    const tab = await pickTab();
+    if (!tab) {
+      showNotice([el('span', { text: 'Open Instagram in a tab to download ' }),
+        el('a', { href: 'https://www.instagram.com/', target: '_blank', rel: 'noopener', text: 'Open Instagram' })]);
+      return false;
+    }
+    try {
+      const res = await chrome.tabs.sendMessage(tab.id, message);
+      if (!res?.ok) throw new Error('no answer');
+      showNotice(`Downloading ${res.started} ${res.started === 1 ? 'item' : 'items'} in your Instagram tab`, true);
+      return true;
+    } catch {
+      showNotice('Reload your Instagram tab, then try again');
+      return false;
+    }
+  }
+
   // `force` ("Download again" in the Downloads view): files downloaded before
   // too, and each story key just that story.
   async function bulkDownload(keys, { force = false } = {}) {
     const wanted = keys.filter((k) => k.startsWith('m:'));
     const media = force ? wanted : oneStoryPerOwner(wanted);
     if (!media.length) return;
-    const tab = await pickTab();
-    if (!tab) {
-      showNotice([el('span', { text: 'Open Instagram in a tab to download ' }),
-        el('a', { href: 'https://www.instagram.com/', target: '_blank', rel: 'noopener', text: 'Open Instagram' })]);
-      return;
-    }
-    try {
-      const res = await chrome.tabs.sendMessage(tab.id, { type: 'download-keys', keys: media, force });
-      if (!res?.ok) throw new Error('no answer');
-      showNotice(`Downloading ${res.started} ${res.started === 1 ? 'item' : 'items'} in your Instagram tab`, true);
-    } catch {
-      showNotice('Reload your Instagram tab, then try again');
-    }
+    await send({ type: 'download-keys', keys: media, force });
   }
 
+  // What couldn't be downloaded before (records of KeepKeepDownloads.failures()).
+  KeepKeepApp.retryDownloads = (records) => send({ type: 'retry-downloads', items: records.map(({ kind, key, only }) => ({ kind, key, only })) });
   KeepKeepApp.saved.bulkDownload = bulkDownload;
 })();
