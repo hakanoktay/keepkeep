@@ -204,7 +204,7 @@ earlier test scripts lived in a session scratchpad and are not in the repo.
 
 ## Status / next
 
-- **1.1.0 is ready for the store (2026-12-22):** version bumped, texts, privacy page and images updated, ZIP by `scripts/package.sh`. The five screenshots are listed in `store/listing.md`. The privacy page is served from `main`, so `v1.1.0` is merged there before submitting.
+- **1.1.0 is ready for the store (2026-12-22):** version bumped, texts, privacy page and images updated, ZIP by `scripts/package.sh`. The five screenshots are listed in `store/listing.md`. The privacy page is served from `main`, so `v1.1.0` is merged there before submitting. The owner submits it as **Public** (1.0.0 was Unlisted).
 - 1.0.0 is published on the Chrome Web Store as **Unlisted** (item id
   `jelnnpodemcgdhehjokojjbahgjjgmeb`,
   https://chromewebstore.google.com/detail/jelnnpodemcgdhehjokojjbahgjjgmeb),

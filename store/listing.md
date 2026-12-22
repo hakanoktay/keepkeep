@@ -135,7 +135,6 @@ URL.
 
 ## Distribution tab
 
-- **Visibility:** Public (or *Unlisted* first, to try the store version with a
-  link before everyone can find it).
+- **Visibility:** Public (the owner's decision, 2026-12-22; 1.0.0 was Unlisted).
 - **Regions:** All regions.
 - **Payments:** Free.
